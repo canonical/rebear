@@ -2292,6 +2292,110 @@ func TestProxyOutgoingBodyFiltered(t *testing.T) {
 	}
 }
 
+func TestProxyStreamsBodyLengthOut(t *testing.T) {
+	// The outgoing request declares the length it knows: the
+	// client's declared count on an untouched stream, an empty
+	// body crossing empty, and a chunked body, which holds no
+	// count, staying chunked.
+	upstream, upURL := startUpstream(t, harness.Response{Status: 200, Body: "ok"})
+	addr := freePort(t)
+	cnf := reindent(`
+		|inlets.local:
+		|    address: "` + addr + `"
+		|    outlet: "remote"
+		|outlets.remote:
+		|    address: "` + addrOf(upURL) + `"
+		|    url: "` + upURL + `"
+		`)
+	_ = startProxy(t, cnf)
+	client := harness.NewClient("http://" + addr)
+	testCases := []struct {
+		name       string
+		chunked    bool
+		body       string
+		wantLength int64
+	}{{
+		name:       "declared length passes its count out",
+		chunked:    false,
+		body:       "0123456789abcdefghij",
+		wantLength: 20,
+	}, {
+		name:       "empty body crosses empty",
+		chunked:    false,
+		body:       "",
+		wantLength: 0,
+	}, {
+		name:       "chunked stays chunked",
+		chunked:    true,
+		body:       "0123456789abcdefghij",
+		wantLength: -1,
+	}}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var resp harness.ResponseRecord
+			var err error
+			if tc.chunked {
+				resp, err = client.DoChunked("POST", "/", nil, tc.body)
+			} else {
+				resp, err = client.Do("POST", "/", nil, tc.body)
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resp.Status != 200 {
+				t.Fatalf("Status = %d, want 200: %q", resp.Status, resp.Body)
+			}
+			req := upstream.LastRequest()
+			if req == nil {
+				t.Fatalf("outlet received no request")
+			}
+			if req.ContentLength != tc.wantLength {
+				t.Errorf("request length = %d, want %d", req.ContentLength, tc.wantLength)
+			}
+			if req.Chunked != tc.chunked {
+				t.Errorf("request chunked = %t, want %t", req.Chunked, tc.chunked)
+			}
+			if req.Body != tc.body {
+				t.Errorf("request body = %q, want %q", req.Body, tc.body)
+			}
+		})
+	}
+}
+
+func TestProxyBufferedBodyDeclaresLength(t *testing.T) {
+	// A buffered body leaves with its byte count declared: a
+	// chunked client upload still tells its size to the outlet.
+	upstream, upURL := startUpstream(t, harness.Response{Status: 200, Body: "ok"})
+	addr := freePort(t)
+	cnf := reindent(`
+		|inlets.local:
+		|    address: "` + addr + `"
+		|    outlet: "remote"
+		|    outgoing-body: "flow.state[\"n\"] = 1"
+		|outlets.remote:
+		|    address: "` + addrOf(upURL) + `"
+		|    url: "` + upURL + `"
+		`)
+	_ = startProxy(t, cnf)
+	body := `{"hello":"world"}`
+	if _, err := harness.NewClient("http://"+addr).DoChunked("POST", "/", nil, body); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	req := upstream.LastRequest()
+	if req == nil {
+		t.Fatalf("outlet received no request")
+	}
+	if req.ContentLength != int64(len(body)) {
+		t.Errorf("request length = %d, want %d", req.ContentLength, len(body))
+	}
+	if req.Chunked {
+		t.Error("request chunked, want the buffered count declared")
+	}
+	if req.Body != body {
+		t.Errorf("request body = %q, want %q", req.Body, body)
+	}
+}
+
 func TestProxyBodyContentType(t *testing.T) {
 	// outgoing.type and incoming.type read the cleaned Content-Type
 	// as the header stages left it: an outgoing-headers rewrite is

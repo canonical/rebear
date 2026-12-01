@@ -265,6 +265,13 @@ snippet would have run on it. A body buffered at an early
 stage but crossing no further filtering still leaves through
 the buffered bytes, from memory, unchanged.
 
+The length the body leaves with follows the same split: a
+buffered body declares its byte count, and an untouched
+stream declares the count the client declared - the count is
+the server's own parse, so it always matches the bytes the
+stream yields. Only a chunked body, holding no count to
+declare, leaves chunked.
+
 The incoming side has no such problem: the outlet is settled
 and running by the time the response returns, and the midlets
 that ran are known, so the test is exact - the settled outlet

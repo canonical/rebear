@@ -73,6 +73,31 @@ func TestServerRecordsRequest(t *testing.T) {
 	if req.Body != "ping-body" {
 		t.Errorf("Body = %q, want ping-body", req.Body)
 	}
+	if req.ContentLength != 9 || req.Chunked {
+		t.Errorf("ContentLength = %d Chunked = %t, want 9 and no chunking", req.ContentLength, req.Chunked)
+	}
+}
+
+func TestClientChunkedDo(t *testing.T) {
+	// DoChunked hides the length: a chunked request crosses
+	// carrying the same bytes, and the record says no count.
+	s, url := startUpstream(t, harness.Response{Status: 200, Body: "ok"})
+	if _, err := harness.NewClient(url).DoChunked("POST", "/", nil, "ping-body"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	req := s.LastRequest()
+	if req == nil {
+		t.Fatalf("recorded no request")
+	}
+	if req.ContentLength != -1 {
+		t.Errorf("ContentLength = %d, want -1", req.ContentLength)
+	}
+	if !req.Chunked {
+		t.Error("Chunked = false, want true")
+	}
+	if req.Body != "ping-body" {
+		t.Errorf("Body = %q, want ping-body", req.Body)
+	}
 }
 
 func TestServerChunks(t *testing.T) {

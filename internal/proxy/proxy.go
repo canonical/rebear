@@ -1155,6 +1155,17 @@ func (h *handler) serve(w http.ResponseWriter, r *http.Request, trailing string)
 	}
 	req.Header = flow.OutHeaders()
 
+	// A never-buffered stream keeps the length the client
+	// declared: a positive count declares itself, a zero count
+	// collapses to an empty body. Nothing declared streams chunked.
+	if body.value == nil {
+		if r.ContentLength > 0 {
+			req.ContentLength = r.ContentLength
+		} else if r.ContentLength == 0 {
+			req.Body = http.NoBody
+		}
+	}
+
 	// The request leaves: from here nothing can change it. This
 	// closes the outgoing span; the size is the buffered body's
 	// length, or the client's own count when the body streams.

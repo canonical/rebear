@@ -58,6 +58,11 @@ type RequestRecord struct {
 	Host    string
 	Headers map[string]string
 	Body    string
+	// ContentLength is the length the request declared, or -1
+	// when the body arrived with no length at all.
+	ContentLength int64
+	// Chunked reports the body arriving as a chunked stream.
+	Chunked bool
 	// PeerCert is the sha256 of the client certificate
 	// presented, hex, or "" when none was.
 	PeerCert string
@@ -116,15 +121,17 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	s.requests = append(s.requests, RequestRecord{
-		Method:     r.Method,
-		Path:       r.URL.Path,
-		RawPath:    r.URL.EscapedPath(),
-		Query:      r.URL.RawQuery,
-		Host:       r.Host,
-		Headers:    headers,
-		Body:       string(body),
-		PeerCert:   peer,
-		RemoteAddr: r.RemoteAddr,
+		Method:        r.Method,
+		Path:          r.URL.Path,
+		RawPath:       r.URL.EscapedPath(),
+		Query:         r.URL.RawQuery,
+		Host:          r.Host,
+		Headers:       headers,
+		Body:          string(body),
+		ContentLength: r.ContentLength,
+		Chunked:       len(r.TransferEncoding) > 0,
+		PeerCert:      peer,
+		RemoteAddr:    r.RemoteAddr,
 	})
 	reply := s.reply
 	s.mu.Unlock()
@@ -305,8 +312,23 @@ func NewTLSClient(opts TLSClientOptions) (*Client, error) {
 
 // Do sends one request and decodes the response.
 func (c *Client) Do(method, path string, headers map[string]string, body string) (ResponseRecord, error) {
+	return c.do(method, path, headers, body, false)
+}
+
+// DoChunked sends one request whose body declares no length:
+// the transport spells it chunked on the wire.
+func (c *Client) DoChunked(method, path string, headers map[string]string, body string) (ResponseRecord, error) {
+	return c.do(method, path, headers, body, true)
+}
+
+// do sends one request, the body's length hidden or declared
+// per the chunked flag.
+func (c *Client) do(method, path string, headers map[string]string, body string, chunked bool) (ResponseRecord, error) {
 	var reader io.Reader
-	if body != "" {
+	if chunked {
+		// An opaque wrapper keeps the length unknown.
+		reader = struct{ io.Reader }{strings.NewReader(body)}
+	} else if body != "" {
 		reader = strings.NewReader(body)
 	}
 	req, err := http.NewRequest(method, c.base+path, reader)
